@@ -1,0 +1,113 @@
+services:
+  master:
+    build: .
+    container_name: spark-master
+    command: >
+      /opt/spark/bin/spark-class
+      org.apache.spark.deploy.master.Master
+      --host spark-master
+      --port 7077
+      --webui-port 8080
+    ports:
+      - "7077:7077"
+      - "8080:8080"
+    networks:
+      - sparknet
+    volumes:
+      - ./:/opt/spark/project
+      - ~/.aws:/home/spark/.aws
+  worker-1:
+    build: .
+    container_name: spark-worker-1
+    depends_on:
+      - master
+    command: >
+      /opt/spark/bin/spark-class
+      org.apache.spark.deploy.worker.Worker
+      spark://spark-master:7077
+      --webui-port 8081
+    ports:
+      - "8081:8081"
+    networks:
+      - sparknet
+    volumes:
+      - ./:/opt/spark/project
+      - ~/.aws:/home/spark/.aws
+  worker-2:
+    build: .
+    container_name: spark-worker-2
+    depends_on:
+      - master
+    command: >
+      /opt/spark/bin/spark-class
+      org.apache.spark.deploy.worker.Worker
+      spark://spark-master:7077
+      --webui-port 8081
+    ports:
+      - "8082:8081"
+    networks:
+      - sparknet
+    volumes:
+      - ./:/opt/spark/project
+      - ~/.aws:/home/spark/.aws
+  postgres:
+    image: postgres:13
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: airflow
+      POSTGRES_DB: airflow
+    networks:
+      - sparknet
+
+  airflow-init:
+    image: apache/airflow:2.9.2
+    depends_on:
+      - postgres
+    environment:
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@postgres/airflow
+      AIRFLOW__WEBSERVER__SECRET_KEY: "my_super_secret_key"
+    command: >
+      bash -c "airflow db migrate &&
+               airflow users create --username admin --password admin --firstname admin --lastname admin --role Admin --email admin@example.com"
+    networks:
+      - sparknet
+
+  airflow-webserver:
+    image: apache/airflow:2.9.2
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+    ports:
+      - "8085:8080"
+    environment:
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@postgres/airflow
+      AIRFLOW__WEBSERVER__SECRET_KEY: "my_super_secret_key"
+    volumes:
+      - ./dags:/opt/airflow/dags
+      - ./:/opt/spark/project
+      - /var/run/docker.sock:/var/run/docker.sock
+    command: webserver
+    networks:
+      - sparknet
+
+  airflow-scheduler:
+    image: apache/airflow:2.9.2
+    depends_on:
+      airflow-webserver:
+        condition: service_started
+    environment:
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@postgres/airflow
+      AIRFLOW__WEBSERVER__SECRET_KEY: "my_super_secret_key"
+    volumes:
+      - ./dags:/opt/airflow/dags
+      - ./:/opt/spark/project
+      - /var/run/docker.sock:/var/run/docker.sock
+    command: scheduler
+    networks:
+      - sparknet
+
+networks:
+  sparknet:
